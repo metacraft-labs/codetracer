@@ -26,6 +26,12 @@
 ##   is left, also when the upload fails. A run without `--record`, or a
 ##   recorder that registered no recording, attaches nothing.
 ##
+## - a recorded command gets neither `CODETRACER_TOKEN` nor another variable
+##   that holds the token of this step or the saved one, also inside a longer
+##   value when the token isn't short; the names of those
+##   others are printed. It gets every other variable, and the upload is made
+##   with the token.
+##
 ## - an upload has a deadline: a store that never answers, or reads very
 ##   slowly, does not hold the command, which keeps its exit code and says in
 ##   one line that the recording was not attached;
@@ -56,6 +62,8 @@ const
   OtherRecording = "01a1e000-0000-7000-8000-00000000000b"
   OtherPayload = "ANOTHER RECORDING"
   ExitOfProgram = 3
+  # The token an earlier `ct ci start` saved, when it is not this step's.
+  SavedToken = "a-made-up-saved-token"
   # The part of an upload URL that carries the authorization.
   Signature = "X-Amz-Signature=5ec4e7"
   # A store that is stuck answers after this long, so that a client without a
@@ -243,6 +251,13 @@ proc runServer() {.thread.} =
         # `ct ci exec` polls the run for a cancellation.
         await req.respond(Http200, $ %*{"runId": RunId,
           "status": (if gCancelled.load(): "Canceled" else: "Running")}, jsonHdrs)
+      elif req.reqMethod == HttpPost and path == "/api/v1/tenants/t-1/ci/runs":
+        # `ct ci run` creates the run, starts it and, at the end, completes it.
+        await req.respond(Http201, $ %*{"runId": RunId, "tenantId": "t-1"}, jsonHdrs)
+      elif req.reqMethod == HttpPost and path in [
+          "/api/v1/ci/runs/" & RunId & "/start",
+          "/api/v1/ci/runs/" & RunId & "/complete"]:
+        await req.respond(Http200, "{}", jsonHdrs)
       elif path == "/redirect":
         await req.respond(Http307, "",
           newHttpHeaders({"Location": "http://127.0.0.1:" & $gPort.load() & "/put/redirected"}))
@@ -428,6 +443,7 @@ type
     folderMissing: bool       ## the registered recording's folder is gone
     extraBytes: int           ## the size of a second file in the recording
     lookupFails: bool         ## `ct trace-metadata` fails
+    succeeds: bool            ## it ends with 0, not with `ExitOfProgram`
 
   ExecResult = object
     exitCode: int
@@ -438,9 +454,14 @@ type
 
 proc execUnderStandInCt(base: string; record: bool; standIn: StandIn;
                         uploadDeadlineMs = 0; answerLimitMs = 0;
-                        silencePauseMs = 300_000): ExecResult =
+                        silencePauseMs = 300_000; token = Jwt;
+                        savedToken = Jwt; plain = @["true"];
+                        wholeRun = false): ExecResult =
   ## `ct ci exec [--record] tests/app.py` in an attached run, with a stand-in
-  ## `ct` first on PATH and a temporary folder of its own.
+  ## `ct` first on PATH and a temporary folder of its own. Without `record`
+  ## the command is `plain`. `savedToken` is the token in the run's state file.
+  ## With `wholeRun` it is `ct ci run`, which makes the run itself; it ends this
+  ## process when the command fails, so the command has to succeed.
   ##
   ## The stand-in keeps a trace store as files, with the two rules of the real
   ## one that matter here: `ct record` registers its recording under the
@@ -486,7 +507,7 @@ proc execUnderStandInCt(base: string; record: bool; standIn: StandIn;
       "    cp \"$store/row\" \"$store/id-" & RecordingOfRun & "\"\n"
      else: "") &
     "    " & (if standIn.prints.len > 0: standIn.prints else: ":") & "\n" &
-    "    exit " & $ExitOfProgram & " ;;\n" &
+    "    exit " & $(if standIn.succeeds: 0 else: ExitOfProgram) & " ;;\n" &
     "  trace-metadata)\n" &
     (if standIn.lookupFails: "    echo 'cannot open the store' >&2; exit 9\n" else: "") &
     "    echo '{\"lvl\":\"INF\",\"msg\":\"a log line\"}'\n" &
@@ -507,17 +528,27 @@ proc execUnderStandInCt(base: string; record: bool; standIn: StandIn;
   putEnv("CODETRACER_STATE_DIR", dir / "state")
   putEnv("CODETRACER_WRAPPER_PID", "4242")
   try:
-    saveState(CIRunState(runId: RunId, tenantId: "t-1", baseUrl: base, token: Jwt))
+    if not wholeRun:
+      saveState(CIRunState(runId: RunId, tenantId: "t-1", baseUrl: base,
+                           token: savedToken))
     let printed = dir / "printed"
     let to = open(printed, fmWrite)
     flushFile(stdout)
     let realStdout = posix.dup(1)
     doAssert realStdout >= 0 and posix.dup2(to.getFileHandle(), 1) >= 0
     try:
-      result.exitCode = ciExecCommand(
-        Jwt, base, (if record: "tests/app.py" else: "true"), @[], record,
-        uploadDeadlineMs = uploadDeadlineMs, answerLimitMs = answerLimitMs,
-        silencePauseMs = silencePauseMs)
+      let program = if record: "tests/app.py" else: plain[0]
+      let args = if record: newSeq[string]() else: plain[1 .. ^1]
+      if wholeRun:
+        ciRunCommand(token, base, repo = some("https://example.invalid/r"),
+          commit = some("c0"), branch = some("main"), baseCommit = none(string),
+          label = none(string), monitorProcesses = false, record = record,
+          program = program, args = args, tenantId = "t-1")
+      else:
+        result.exitCode = ciExecCommand(
+          token, base, program, args, record,
+          uploadDeadlineMs = uploadDeadlineMs, answerLimitMs = answerLimitMs,
+          silencePauseMs = silencePauseMs)
     finally:
       flushFile(stdout)
       discard posix.dup2(realStdout, 1)
@@ -562,6 +593,67 @@ proc saysNothingAttached(r: ExecResult): bool =
   for line in r.output.splitLines():
     if "no trace was attached" in line: inc lines
   lines == 1
+
+const TokenNames = ["CODETRACER_TOKEN", "MCL_TOKEN", "CODETRACER_TOKEN_NOTE",
+                    "codetracer_token"]
+  ## The variables `commandsWithEnv` sets or removes. The last one differs from
+  ## the first in case only.
+
+proc asLines(env: seq[(string, string)]): seq[string] =
+  ## As `env` prints them, in the order of `TokenNames`.
+  for name in TokenNames:
+    for (n, value) in env:
+      if n == name: result.add(n & "=" & value)
+
+proc tokenLines(r: ExecResult): seq[string] =
+  ## The same for what a command printed.
+  for name in TokenNames:
+    for line in r.output.splitLines():
+      if line.startsWith(name & "="): result.add(line)
+
+proc commandsWithEnv(base: string; env: seq[(string, string)];
+                     cliToken: Option[string]; savedToken = SavedToken;
+                     wholeRun = false): tuple[recorded, plain: ExecResult] =
+  ## The same command with and without `--record`, where of `TokenNames` only
+  ## `env` is set. The token is read before the command starts, as `ct ci exec`
+  ## reads it: `cliToken` is its `--token`, and an empty one stands for no token
+  ## at all. The command prints these variables, and any with `Jwt` in it; only
+  ## these, since a failed check prints them.
+  var show = "env | grep -e '" & Jwt & "'"
+  var before: seq[(string, string, bool)]
+  for name in TokenNames:
+    show.add(" -e '^" & name & "='")
+    before.add((name, getEnv(name), existsEnv(name)))
+    delEnv(name)
+  try:
+    for (name, value) in env: putEnv(name, value)
+    let own = if cliToken == some(""): "" else: resolveToken(cliToken)
+    result.recorded = execUnderStandInCt(base, record = true, token = own,
+      savedToken = savedToken, wholeRun = wholeRun,
+      standIn = StandIn(registers: true, prints: show, succeeds: wholeRun))
+    result.plain = execUnderStandInCt(base, record = false, token = own,
+      savedToken = savedToken, wholeRun = wholeRun,
+      standIn = StandIn(), plain = @["sh", "-c", show])
+  finally:
+    for (name, value, present) in before:
+      if present: putEnv(name, value)
+      else: delEnv(name)
+
+proc notPassedLines(r: ExecResult): seq[string] =
+  ## The lines that name variables the command did not get.
+  for line in r.output.splitLines():
+    if line.startsWith("Not passed to the recorded command"): result.add(line)
+
+proc notPassed(name: string): seq[string] =
+  ## The one line expected for `name`.
+  @["Not passed to the recorded command, because the value holds ct ci's token: " & name]
+
+proc everyRequestCarriesTheToken(r: ExecResult): bool =
+  ## Whether the service was asked, and always with `Jwt`.
+  for q in r.requests:
+    if q["path"].getStr().startsWith("/api/"):
+      if q["authorization"].getStr() != "Bearer " & Jwt: return false
+      result = true
 
 proc refusedWith(body: proc (), code: string): bool =
   try:
@@ -750,6 +842,91 @@ suite "ct ci trace upload via presigned URL":
     if p.len == 1:
       # The trace-store folder, zipped (stored, so its bytes are verbatim).
       check p[0]["body"].getStr().startsWith("PK\x03\x04")
+
+  test "a recorded command does not get ct ci's own token, and the upload uses it":
+    let others = @[("CODETRACER_TOKEN_NOTE", "kept"), ("codetracer_token", "kept as well")]
+    for (label, env, cliToken, kept, named) in [
+        ("another credential in MCL_TOKEN stays",
+         @[("CODETRACER_TOKEN", Jwt), ("MCL_TOKEN", "another-made-up-token")] & others,
+         none(string),
+         @[("MCL_TOKEN", "another-made-up-token")] & others, newSeq[string]()),
+        ("the token is in MCL_TOKEN only, with a space behind it",
+         @[("MCL_TOKEN", Jwt & " ")] & others, none(string), others,
+         notPassed("MCL_TOKEN")),
+        ("the token is from the command line",
+         @[("CODETRACER_TOKEN", "a-made-up-token-not-used")] & others,
+         some(Jwt), others, newSeq[string]()),
+        ("a variable holds the token that ct ci start saved",
+         @[("CODETRACER_TOKEN", Jwt), ("CODETRACER_TOKEN_NOTE", SavedToken),
+           ("codetracer_token", "kept")],
+         none(string), @[("codetracer_token", "kept")],
+         notPassed("CODETRACER_TOKEN_NOTE"))]:
+      checkpoint(label)
+      let r = commandsWithEnv(base, env, cliToken)
+      check tokenLines(r.recorded) == asLines(kept)
+      # Names, and never a value.
+      check notPassedLines(r.recorded) == named
+      check Jwt notin r.recorded.output
+      check SavedToken notin r.recorded.output
+      check attachedOnly(r.recorded)
+      check everyRequestCarriesTheToken(r.recorded)
+      # Control: a command that is not recorded gets them all.
+      check tokenLines(r.plain) == asLines(env)
+      check notPassedLines(r.plain).len == 0
+
+  test "ct ci run --record starts the command without the token too":
+    let env = @[("CODETRACER_TOKEN", Jwt), ("MCL_TOKEN", Jwt),
+                ("CODETRACER_TOKEN_NOTE", "kept")]
+    let r = commandsWithEnv(base, env, none(string), wholeRun = true)
+    check tokenLines(r.recorded) == @["CODETRACER_TOKEN_NOTE=kept"]
+    check notPassedLines(r.recorded) == notPassed("MCL_TOKEN")
+    check Jwt notin r.recorded.output
+    check attachedOnly(r.recorded)
+    check everyRequestCarriesTheToken(r.recorded)
+    # Control: the run was made and completed here.
+    var made, completed = 0
+    for q in r.recorded.requests:
+      let path = q["path"].getStr()
+      if path == "/api/v1/tenants/t-1/ci/runs": inc made
+      if path == "/api/v1/ci/runs/" & RunId & "/complete": inc completed
+    check made == 1
+    check completed == 1
+    check tokenLines(r.plain) == asLines(env)
+
+  test "a recorded command does not get a variable with ct ci's token inside either":
+    const
+      Short = "15-letters-only"
+      Long = Short & "x"
+    for (label, saved, env, kept, named) in [
+        ("the token of this step is inside an address", SavedToken,
+         @[("CODETRACER_TOKEN", Jwt),
+           ("CODETRACER_TOKEN_NOTE", "https://ci:" & Jwt & "@example.invalid/")],
+         newSeq[(string, string)](), "CODETRACER_TOKEN_NOTE"),
+        ("a saved token of 16 characters, with a space behind it", Long & " ",
+         @[("CODETRACER_TOKEN", Jwt),
+           ("CODETRACER_TOKEN_NOTE", "https://ci:" & Long & "@example.invalid/")],
+         newSeq[(string, string)](), "CODETRACER_TOKEN_NOTE"),
+        ("a saved token of 15 characters counts as a whole value only", Short & " ",
+         @[("CODETRACER_TOKEN", Jwt), ("MCL_TOKEN", Short & " "),
+           ("CODETRACER_TOKEN_NOTE", "https://ci:" & Short & "@example.invalid/")],
+         @[("CODETRACER_TOKEN_NOTE", "https://ci:" & Short & "@example.invalid/")],
+         "MCL_TOKEN")]:
+      checkpoint(label)
+      let r = commandsWithEnv(base, env, none(string), savedToken = saved)
+      check tokenLines(r.recorded) == asLines(kept)
+      check notPassedLines(r.recorded) == notPassed(named)
+      check Jwt notin r.recorded.output
+      check attachedOnly(r.recorded)
+      check everyRequestCarriesTheToken(r.recorded)
+      # Control: a command that is not recorded gets them all.
+      check tokenLines(r.plain) == asLines(env)
+      check notPassedLines(r.plain).len == 0
+
+  test "without a token of its own ct ci takes no empty variable from a recorded command":
+    let env = @[("MCL_TOKEN", ""), ("CODETRACER_TOKEN_NOTE", "kept")]
+    let r = commandsWithEnv(base, env, some(""), savedToken = "")
+    check tokenLines(r.recorded) == asLines(env)
+    check notPassedLines(r.recorded).len == 0
 
   test "a program that prints recording ids of its own does not change what is attached":
     let line = "echo \"recordingId:" & OtherRecording & "\""

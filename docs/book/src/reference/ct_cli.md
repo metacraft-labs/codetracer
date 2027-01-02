@@ -54,8 +54,19 @@ variables that the command needs, or start the command without one of them:
 `env -u NAME ct ci run --record <command>`. The recording also stays in the
 local trace store.
 
-`ct ci` reads its own token from `CODETRACER_TOKEN`, so the recording can hold
-that variable too. Everyone who can read such a recording can read the token.
+`ct ci` reads its own token from `CODETRACER_TOKEN`. With `--record`, it starts
+the command without that variable. It also leaves out every other variable whose
+value is the token it uses or the one that `ct ci start` saved, or contains it,
+such as an address with the token in it, and prints the names of those. A token
+of fewer than 16 characters is only looked for as the whole value. A recorded
+command that calls `ct ci` itself doesn't get the token, and one that calls
+`mcl` loses its login when the token comes from `MCL_TOKEN`. Run steps that need
+such a variable outside the recorded command.
+
+`ct ci` doesn't notice the token in another form, such as Base64, or split over
+several variables. If a `GIT_CONFIG_VALUE_<n>` variable holds the token, `git`
+stops with an error in the recorded command, because that setting is then
+missing.
 
 The exit code is the one `ct record` returns. For a program that fails, it
 depends on the language's recorder whether a recording is made and whether

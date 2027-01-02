@@ -1103,12 +1103,43 @@ proc newRecordRunKey(): int64 =
   # Above every process id, below 2^63.
   result = (result and 0x3FFF_FFFF_FFFF_FFFF'i64) or 0x4000_0000_0000_0000'i64
 
-proc envForRecording(runKey: int64): StringTableRef =
-  ## This process's environment, with `runKey` for the recorder.
-  result = newStringTable(modeCaseSensitive)
+const CiTokenEnv = "CODETRACER_TOKEN"
+  ## The first variable `ct ci` looks for its own token in.
+
+const MinTokenLenInside = 16
+  ## A shorter token is looked for as a whole value only: inside other values an
+  ## ordinary word would take variables along that have nothing to do with it.
+
+proc isCiTokenName(name: string): bool =
+  ## Windows compares the names of variables without regard to case.
+  when defined(windows): cmpIgnoreCase(name, CiTokenEnv) == 0
+  else: name == CiTokenEnv
+
+proc envForRecording(runKey: int64; tokens: openArray[string]):
+    tuple[env: StringTableRef, leftOut: seq[string]] =
+  ## This process's environment without `ct ci`'s own token, and with `runKey`
+  ## for the recorder: without `CODETRACER_TOKEN`, and without every variable
+  ## whose value is one of `tokens` or contains one of at least
+  ## `MinTokenLenInside` characters, such as an address with the token in it.
+  ## `leftOut` names the latter. Space around a value or a token does not count,
+  ## as where the token is read, and an empty value is no token.
+  result.env = newStringTable(modeCaseSensitive)
   for name, value in envPairs():
-    result[name] = value
-  result[RecordRunKeyEnv] = $runKey
+    if isCiTokenName(name):
+      continue
+    let bare = value.strip()
+    var holdsToken = false
+    for token in tokens:
+      let own = token.strip()
+      if bare.len > 0 and bare == own:
+        holdsToken = true
+      if own.len >= MinTokenLenInside and own in bare:
+        holdsToken = true
+    if holdsToken:
+      result.leftOut.add(name)
+    else:
+      result.env[name] = value
+  result.env[RecordRunKeyEnv] = $runKey
 
 proc recordingOfRun(runKey: int64): tuple[row: JsonNode, lookupCode: int] =
   ## The trace store's row for the recording registered under `runKey`
@@ -1185,10 +1216,19 @@ proc ciExecCommand*(token, baseUrl: string, program: string,
   let actualArgs = if record: @["record", program] & args else: args
 
   let recordRunKey = if record: newRecordRunKey() else: 0'i64
+  # Without `record`, nil: the command gets this process's whole environment.
+  var commandEnv: StringTableRef
+  if record:
+    # `state.token` is the one `ct ci start` or `attach` saved. It can be
+    # another than this step's.
+    let (env, leftOut) = envForRecording(recordRunKey, [token, state.token])
+    commandEnv = env
+    if leftOut.len > 0:
+      echo "Not passed to the recorded command, because the value holds ct ci's token: " &
+        leftOut.join(", ")
 
   let process = startProcess(commandToStart(actualProgram), args = actualArgs,
-                             env = (if record: envForRecording(recordRunKey)
-                                    else: nil),
+                             env = commandEnv,
                              options = CommandStartOptions + {poStdErrToStdOut})
   let pid = processID(process)
   let startTime = epochTime()
